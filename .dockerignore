@@ -1,0 +1,56 @@
+# Maven / build output
+
+target/
+build/
+
+# IDE files
+
+.idea/
+.vscode/
+*.iml
+*.class
+
+# OS files
+
+.DS_Store
+Thumbs.db
+
+# Git
+
+.git
+.gitignore
+
+# Environment / secrets
+
+.env
+
+# Terraform local state
+
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.backup
+infra/*.tfvars
+infra/*.tfvars.json
+
+# Logs
+
+*.log
+
+# Test output
+
+surefire-reports/
+
+# Node modules (if frontend tooling added later)
+
+node_modules/
+
+# Docker compose override files
+
+docker-compose.override.yml
+
+# Private keys / certificates
+AWS/
+*.pem
+*.key
+*.p12
+*.crt

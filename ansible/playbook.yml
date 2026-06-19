@@ -1,0 +1,131 @@
+---
+- name: Deploy QuestShaper via docker-compose
+  hosts: ec2
+  become: true
+
+  vars:
+    app_dir: /opt/questshaper
+
+  tasks:
+    - name: Install Docker
+      dnf:
+        name:
+          - docker
+          - git
+        state: present
+
+    - name: Start and enable Docker
+      service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Install Docker Compose plugin
+      shell: |
+        mkdir -p /usr/local/lib/docker/cli-plugins
+        curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
+          -o /usr/local/lib/docker/cli-plugins/docker-compose
+        chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      args:
+        creates: /usr/local/lib/docker/cli-plugins/docker-compose
+
+
+    - name: Create app directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ app_dir }}"
+        - "{{ app_dir }}/prometheus"
+        - "{{ app_dir }}/promtail"
+        - "{{ app_dir }}/grafana/provisioning/dashboards"
+        - "{{ app_dir }}/grafana/provisioning/datasources"
+        - "{{ app_dir }}/grafana/dashboards"
+        - "{{ app_dir }}/ssl"
+
+    - name: Copy docker-compose.yml to server
+      copy:
+        src: ../docker-compose.yml
+        dest: "{{ app_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    - name: Copy prometheus config
+      copy:
+        src: ../prometheus/prometheus.yml
+        dest: "{{ app_dir }}/prometheus/prometheus.yml"
+        mode: "0644"
+
+    - name: Copy promtail config
+      copy:
+        src: ../promtail/config.yml
+        dest: "{{ app_dir }}/promtail/config.yml"
+        mode: "0644"
+
+    - name: Copy grafana provisioning
+      copy:
+        src: ../grafana/provisioning/
+        dest: "{{ app_dir }}/grafana/provisioning/"
+        mode: "0644"
+
+    - name: Copy grafana dashboards
+      copy:
+        src: ../grafana/dashboards/
+        dest: "{{ app_dir }}/grafana/dashboards/"
+        mode: "0644"
+
+    - name: Copy nginx config
+      copy:
+        src: ../nginx.conf
+        dest: "{{ app_dir }}/nginx.conf"
+        mode: "0644"
+
+    - name: Generate self-signed SSL certificate
+      shell: |
+        openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+          -keyout {{ app_dir }}/ssl/key.pem \
+          -out {{ app_dir }}/ssl/cert.pem \
+          -subj "/CN={{ ansible_host }}"
+      args:
+        creates: "{{ app_dir }}/ssl/cert.pem"
+
+    - name: Write .env file
+      copy:
+        content: |
+          GAME_USERS={{ game_users }}
+          DOCKERHUB_USERNAME={{ dockerhub_username }}
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+
+    - name: Log in to Docker Hub
+      shell: echo "{{ dockerhub_token }}" | docker login -u "{{ dockerhub_username }}" --password-stdin
+
+    - name: Pull Docker images
+      shell: docker compose pull
+      args:
+        chdir: "{{ app_dir }}"
+
+    - name: Tear down old ec2-user compose project if present
+      shell: |
+        if [ -f /home/ec2-user/docker-compose.yml ] || [ -f /home/ec2-user/compose.yml ]; then
+          docker compose -f /home/ec2-user/docker-compose.yml down 2>/dev/null || true
+        fi
+        docker ps -q --filter "name=ec2-user" | xargs -r docker rm -f
+      ignore_errors: true
+
+    - name: Stop existing stack
+      shell: docker compose down
+      args:
+        chdir: "{{ app_dir }}"
+      ignore_errors: true
+
+    - name: Kill any container still bound to port 8000 or 443
+      shell: |
+        docker ps -q --filter "publish=8000" | xargs -r docker rm -f
+        docker ps -q --filter "publish=443" | xargs -r docker rm -f
+      ignore_errors: true
+
+    - name: Start the stack
+      shell: docker compose up -d
+      args:
+        chdir: "{{ app_dir }}"
